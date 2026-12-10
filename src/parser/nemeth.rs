@@ -1669,7 +1669,11 @@ fn parse_expr(input: Toks<'_>) -> Result<(Toks<'_>, Expr)> {
         match input.first() {
             Some(Token::Space) => {
                 input = &input[1..];
-                parts.push(Expr::Space);
+                // The blank after a function name is the function-application space that the Nemeth writer
+                // adds itself. Keeping it as a no-break space makes the writer add a letter indicator.
+                if !parts.last().is_some_and(is_function_expr) {
+                    parts.push(Expr::Space);
+                }
             }
             Some(Token::Baseline) if looks_like_modifier_start(input) => {
                 let (rest, e) = parse_modified(input)?;
@@ -2313,6 +2317,15 @@ fn is_function_name(s: &str) -> bool {
     FUNCTION_NAMES.contains(&s)
 }
 
+/// A function name, alone or with a script (`log₂`, `sin²`).
+fn is_function_expr(e: &Expr) -> bool {
+    match e {
+        Expr::Identifier(s) => is_function_name(s),
+        Expr::Sub(base, _) | Expr::Sup(base, _) | Expr::SubSup(base, _, _) => is_function_expr(base),
+        _ => false,
+    }
+}
+
 fn longest_function_prefix(s: &str) -> Option<usize> {
     let mut best = None;
     for name in FUNCTION_NAMES {
@@ -2739,6 +2752,23 @@ mod tests {
             let mml = Braille_to_MathML(braille, "Nemeth").unwrap();
             assert!(!mml.contains("&#xA0;"), "braille: {braille}\ngot: {mml}");
         }
+    }
+
+    #[test]
+    fn no_nbsp_after_a_function_name() {
+        // The forward rules write the blank after a function name themselves, so it is not content: no
+        // `<mo>&#xA0;</mo>`. With it, writing the MathML again adds a letter indicator before the argument (⠇⠝⠀⠰⠭).
+        for braille in ["⠇⠝⠀⠭", "⠞⠁⠝⠀⠭", "⠇⠕⠛⠰⠁⠀⠭", "⠇⠕⠛⠆⠀⠭", "⠎⠊⠝⠘⠆⠀⠭"] {
+            let mml = Braille_to_MathML(braille, "Nemeth").unwrap();
+            assert!(!mml.contains("&#xA0;"), "braille: {braille}\ngot: {mml}");
+        }
+    }
+
+    #[test]
+    fn nbsp_after_a_letter_that_is_not_a_function_name() {
+        // A blank after any other item stays a no-break space.
+        let mml = Braille_to_MathML("⠭⠀⠝", "Nemeth").unwrap();
+        assert!(mml.contains("&#xA0;"), "got: {mml}");
     }
 
     #[test]
