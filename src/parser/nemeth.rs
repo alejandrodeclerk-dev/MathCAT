@@ -758,6 +758,11 @@ impl<'a> Lexer<'a> {
         if !start_marked && !unmarked_ok {
             return false;
         }
+        if self.is_period_after_word() {
+            self.eat_char();
+            self.tokens.push(Token::Op(".".into()));
+            return true;
+        }
         if start_marked {
             // Don't consume ⠼ if it is a simple-fraction closer (already handled).
             self.eat("⠼");
@@ -851,6 +856,16 @@ impl<'a> Lexer<'a> {
             }
         self.tokens.push(Token::Number { text, mathvariant });
         true
+    }
+
+    /// The writer gives the period after a word as ⠲ with no punctuation indicator. A digit cell after
+    /// one letter is a subscript (`⠭⠲` is x₄), and after a function name too (`⠇⠕⠛⠲⠀⠭` is log₄ x).
+    /// After two or more letters, as the last cell, it is a period.
+    fn is_period_after_word(&self) -> bool {
+        let is_letter = |t: Option<&Token>| matches!(t, Some(Token::Letter { .. } | Token::StyledLetter { .. }));
+        let mut back = self.tokens.iter().rev();
+        let last = back.next();
+        return self.rest == "⠲" && (matches!(last, Some(Token::Word(_))) || (is_letter(last) && is_letter(back.next())));
     }
 
     fn allow_unmarked_digits(&self) -> bool {
@@ -2953,6 +2968,25 @@ mod tests {
         // A blank after any other item stays a no-break space.
         let mml = Braille_to_MathML("⠭⠀⠝", "Nemeth").unwrap();
         assert!(mml.contains("&#xA0;"), "got: {mml}");
+    }
+
+    #[test]
+    fn a_period_after_a_word_is_not_the_digit_four() {
+        // The writer gives the period after a word as ⠲, with no punctuation indicator.
+        // The second word is a capital word (⠠⠠).
+        for braille in ["⠏⠁⠗⠞⠲", "⠠⠠⠏⠁⠗⠞⠲"] {
+            let mml = Braille_to_MathML(braille, "Nemeth").unwrap();
+            assert!(mml.contains("<mo>.</mo>") && !mml.contains("<mn>4</mn>"), "{braille}: got {mml}");
+        }
+    }
+
+    #[test]
+    fn a_digit_cell_after_letters_stays_a_digit_when_it_is_not_a_period_after_a_word() {
+        // x₄, log₄ x, the number 42 after a word, and a marked 4 after a word.
+        for braille in ["⠭⠲", "⠇⠕⠛⠲⠀⠭", "⠏⠁⠗⠞⠲⠆", "⠏⠁⠗⠞⠼⠲"] {
+            let mml = Braille_to_MathML(braille, "Nemeth").unwrap();
+            assert!(mml.contains("<mn>4"), "{braille}: got {mml}");
+        }
     }
 
     #[test]
