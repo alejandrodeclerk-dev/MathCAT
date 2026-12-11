@@ -468,8 +468,8 @@ fn punct_38_1_2() -> Result<()> {
 
 #[test]
 fn punct_38_4_12() -> Result<()> {
-    // Forward MathML is not recoverable from this Nemeth; reverse form.
-    let expr = "<math><mrow><mi>rate</mi><mo>&#xD7;</mo><mi>time</mi><mn>4</mn></mrow></math>";
+    // Rule 8.3.2: the period after a word is ⠲, with no punctuation indicator.
+    let expr = "<math><mi>rate</mi><mo>&#xD7;</mo><mi>time</mi><mo>.</mo></math>";
     test_from_braille("Nemeth", expr, "⠗⠁⠞⠑⠈⠡⠞⠊⠍⠑⠲")?;
     Ok(())
 }
