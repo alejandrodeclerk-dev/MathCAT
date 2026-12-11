@@ -157,7 +157,8 @@ impl<'a> Lexer<'a> {
     fn lex(mut self) -> Result<Vec<Token>> {
         crate::parser::nemeth_symbols::ensure_nemeth_symbols_loaded()?;
         while !self.rest.is_empty() {
-            if self.try_space() ||
+            if self.try_unicode_escape() ||
+                self.try_space() ||
                 self.try_bold_sign() ||
                 self.try_structure() ||
                 self.try_typeform_before_number() ||
@@ -750,6 +751,43 @@ impl<'a> Lexer<'a> {
             }
         }
         false
+    }
+
+    /// An older writer spells a character that has no Nemeth cells as the text `'\x002713'`. The quotes are `⠸⠄`
+    /// (`⠄` at the start). `\x` is `⠸⠡⠭` and `\y`, for a character above U+FFFF, is `⠸⠡⠽`. Six hex digits follow.
+    /// The digits start with `⠐`, and so does each digit run after a letter. Anything else is not an escape.
+    fn try_unicode_escape(&mut self) -> bool {
+        let Some(after_quote) = self.rest.strip_prefix("⠸⠄").or_else(|| self.rest.strip_prefix('⠄')) else {
+            return false;
+        };
+        let Some(mut rest) = after_quote.strip_prefix("⠸⠡⠭").or_else(|| after_quote.strip_prefix("⠸⠡⠽")) else {
+            return false;
+        };
+        let mut hex = String::new();
+        while hex.len() < 6 {
+            let mut cells = rest.chars();
+            let Some(cell) = cells.next() else { return false };
+            rest = cells.as_str();
+            if cell == '⠐' {
+                continue;
+            }
+            let digit = braille_cell_to_digit(cell).or(match cell {
+                '⠁' => Some('a'),
+                '⠃' => Some('b'),
+                '⠉' => Some('c'),
+                '⠙' => Some('d'),
+                '⠑' => Some('e'),
+                '⠋' => Some('f'),
+                _ => None,
+            });
+            let Some(digit) = digit else { return false };
+            hex.push(digit);
+        }
+        let Some(after) = rest.strip_prefix("⠸⠄") else { return false };
+        let Some(ch) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) else { return false };
+        self.rest = after;
+        self.tokens.push(Token::Op(ch.to_string()));
+        return true;
     }
 
     fn try_number(&mut self) -> bool {
@@ -2986,6 +3024,26 @@ mod tests {
         for braille in ["⠭⠲", "⠇⠕⠛⠲⠀⠭", "⠏⠁⠗⠞⠲⠆", "⠏⠁⠗⠞⠼⠲"] {
             let mml = Braille_to_MathML(braille, "Nemeth").unwrap();
             assert!(mml.contains("<mn>4"), "{braille}: got {mml}");
+        }
+    }
+
+    #[test]
+    fn a_character_with_no_nemeth_cells_reads_back_from_its_hex_escape() {
+        // An older writer spells such a character as the text '\x002713': the quote is ⠸⠄ (⠄ at the start),
+        // \x is ⠸⠡⠭, and the digits start with ⠐, as does each digit run after a letter.
+        assert_nemeth("⠄⠸⠡⠭⠐⠴⠴⠆⠶⠂⠒⠸⠄", &["<mo>&#x2713;</mo>"]);
+        assert_nemeth("⠼⠂⠸⠄⠸⠡⠭⠐⠴⠴⠆⠶⠂⠒⠸⠄", &["<mn>1</mn>", "<mo>&#x2713;</mo>"]);
+        assert_nemeth("⠄⠸⠡⠭⠐⠴⠴⠑⠐⠴⠴⠲⠸⠄", &["<mo>&#xE004;</mo>"]);
+        // \y is for a character above U+FFFF.
+        assert_nemeth("⠄⠸⠡⠽⠐⠴⠂⠋⠐⠖⠴⠴⠸⠄", &["<mo>&#x1F600;</mo>"]);
+    }
+
+    #[test]
+    fn a_prime_before_a_backslash_is_not_a_hex_escape() {
+        // The escape needs six hex digits and the closing quote. Anything else keeps the old reading.
+        for braille in ["⠭⠄⠸⠡⠭", "⠄⠸⠡⠭⠴⠴⠆⠶⠂⠸⠄"] {
+            let mml = Braille_to_MathML(braille, "Nemeth").unwrap();
+            assert!(mml.contains("&#x2032;"), "{braille}: got {mml}");
         }
     }
 
